@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signalroom: alert storms into incidents</title>
+  <meta name="description" content="Signalroom groups noisy monitoring alerts into a short list of incidents, and is adding AI summaries, likely causes and memory of past fixes.">
+  <meta property="og:title" content="Signalroom">
+  <meta property="og:description" content="Turns alert storms into a short list of incidents.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b1220'/><circle cx='16' cy='16' r='4' fill='%2338e0b0'/><circle cx='16' cy='16' r='9' fill='none' stroke='%2338e0b0' stroke-opacity='.5' stroke-width='2'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-raised: #0d1424;
+      --border: #1c2740;
+      --text: #e6ebf5;
+      --muted: #8d99b3;
+      --accent: #38e0b0;
+      --accent-dim: rgba(56, 224, 176, 0.12);
+      --critical: #ff6b7a;
+      --high: #ffb35c;
+      --medium: #7ab8ff;
+      --radius: 14px;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) {
+        --bg: #f7f9fc;
+        --bg-raised: #ffffff;
+        --border: #dde3ee;
+        --text: #0e1626;
+        --muted: #5a6680;
+        --accent: #0aa57c;
+        --accent-dim: rgba(10, 165, 124, 0.10);
+        --critical: #d92d42;
+        --high: #c26a00;
+        --medium: #2f6fd6;
+      }
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.6 Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+    /* Nav */
+    nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; text-decoration: none; letter-spacing: -0.01em; }
+    .brand-mark { width: 26px; height: 26px; border-radius: 8px; background: var(--bg-raised); border: 1px solid var(--border); display: grid; place-items: center; }
+    .brand-mark span { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-dim); }
+    .nav-links { display: flex; gap: 22px; align-items: center; font-size: 14px; color: var(--muted); }
+    .nav-links a { text-decoration: none; }
+    .nav-links a:hover { color: var(--text); }
+
+    /* Buttons */
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid var(--border); transition: transform .15s ease, border-color .15s ease; }
+    .btn:hover { transform: translateY(-1px); border-color: var(--muted); }
+    .btn-primary { background: var(--accent); color: #04140f; border-color: var(--accent); }
+    .btn-primary:hover { border-color: var(--accent); }
+    .btn svg { width: 18px; height: 18px; }
+
+    /* Hero */
+    .hero { padding: 72px 0 56px; display: grid; grid-template-columns: 1.05fr 1fr; gap: 48px; align-items: center; }
+    .pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--muted); font-size: 13px; }
+    .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+    h1 { font-size: clamp(38px, 5.4vw, 58px); line-height: 1.05; letter-spacing: -0.035em; margin: 18px 0 18px; }
+    h1 em { font-style: normal; color: var(--accent); }
+    .lead { font-size: 18px; color: var(--muted); max-width: 520px; margin: 0 0 28px; }
+    .ctas { display: flex; gap: 12px; flex-wrap: wrap; }
+
+    /* Storm visual */
+    .storm { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; font-family: var(--mono); font-size: 12.5px; position: relative; overflow: hidden; }
+    .storm-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+    .feed { height: 168px; overflow: hidden; mask-image: linear-gradient(to bottom, transparent, #000 25%, #000 80%, transparent); }
+    .feed-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); padding: 2px 0; animation: drop .4s ease; }
+    @keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
+    .sev { display: inline-block; width: 64px; }
+    .sev.critical { color: var(--critical); } .sev.high { color: var(--high); } .sev.medium { color: var(--medium); }
+    .arrow { text-align: center; color: var(--accent); margin: 10px 0; font-size: 13px; }
+    .incidents { display: grid; gap: 8px; }
+    .incident { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+    .incident .name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .incident .count { color: var(--muted); }
+    .badge { font-size: 11px; padding: 2px 8px; border-radius: 6px; border: 1px solid currentColor; }
+    .badge.critical { color: var(--critical); } .badge.medium { color: var(--medium); }
+
+    /* Sections */
+    section { padding: 64px 0; border-top: 1px solid var(--border); }
+    .eyebrow { color: var(--accent); font-family: var(--mono); font-size: 13px; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 10px; }
+    h2 { font-size: clamp(28px, 3.4vw, 38px); letter-spacing: -0.025em; line-height: 1.15; margin: 0 0 14px; }
+    .section-lead { color: var(--muted); max-width: 640px; margin: 0 0 36px; font-size: 17px; }
+
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .stat { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
+    .stat-num { font-size: 40px; font-weight: 700; letter-spacing: -0.03em; }
+    .stat-num.accent { color: var(--accent); }
+    .stat-label { color: var(--muted); font-size: 14px; }
+    .note { color: var(--muted); font-size: 13px; margin-top: 14px; }
+
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .step { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; }
+    .step-num { font-family: var(--mono); color: var(--accent); font-size: 13px; }
+    .step h3 { margin: 8px 0 8px; font-size: 19px; letter-spacing: -0.01em; }
+    .step p { margin: 0; color: var(--muted); font-size: 15px; }
+    code { font-family: var(--mono); font-size: .88em; background: var(--accent-dim); color: var(--text); padding: 1px 6px; border-radius: 5px; }
+
+    .roadmap { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .phase { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
+    .phase.done { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-dim) inset; }
+    .phase-status { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+    .phase.done .phase-status { color: var(--accent); }
+    .phase h3 { margin: 6px 0 10px; font-size: 17px; }
+    .phase ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+    .phase li { margin: 4px 0; }
+
+    .tech { display: flex; flex-wrap: wrap; gap: 10px; }
+    .tech span { font-family: var(--mono); font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--muted); }
+
+    footer { border-top: 1px solid var(--border); padding: 32px 0 48px; color: var(--muted); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+
+    @media (max-width: 860px) {
+      .hero { grid-template-columns: 1fr; padding-top: 40px; }
+      .steps, .stats { grid-template-columns: 1fr; }
+      .roadmap { grid-template-columns: 1fr 1fr; }
+      .nav-links .hide-sm { display: none; }
+    }
+    @media (max-width: 520px) {
+      .wrap { padding: 0 16px; }
+      .roadmap { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="#"><span class="brand-mark"><span></span></span>Signalroom</a>
+      <div class="nav-links">
+        <a class="hide-sm" href="#how">How it works</a>
+        <a class="hide-sm" href="#roadmap">Roadmap</a>
+        <a href="https://github.com/sajalkaushik17/signalroom">GitHub</a>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div>
+        <span class="pill"><span class="dot"></span>Early stage · building in public</span>
+        <h1>Alert storms in.<br><em>Incidents</em> out.</h1>
+        <p class="lead">When production breaks, monitoring tools fire dozens of alerts about the same fault. Signalroom recognizes which ones are the same problem and groups them, so whoever is on call starts fixing instead of sorting.</p>
+        <div class="ctas">
+          <a class="btn btn-primary" href="https://github.com/sajalkaushik17/signalroom">
+            <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+            View on GitHub
+          </a>
+          <a class="btn" href="#how">See how it works</a>
+        </div>
+      </div>
+
+      <div class="storm" aria-label="Animation: a stream of noisy alerts collapsing into three incidents">
+        <div class="storm-head"><span>incoming alerts</span><span id="alert-counter">0 received</span></div>
+        <div class="feed" id="feed"></div>
+        <div class="arrow">↓ grouped by fault signature ↓</div>
+        <div class="incidents">
+          <div class="incident"><span class="badge critical">critical</span><span class="name">orders-api · Connection pool exhausted</span><span class="count" id="c1">0</span></div>
+          <div class="incident"><span class="badge critical">critical</span><span class="name">payments · Provider timeout</span><span class="count" id="c2">0</span></div>
+          <div class="incident"><span class="badge medium">medium</span><span class="name">checkout · High p99 latency</span><span class="count" id="c3">0</span></div>
+        </div>
+      </div>
+    </header>
+  </div>
+
+  <section>
+    <div class="wrap">
+      <p class="eyebrow">Measured, not promised</p>
+      <h2>40 alerts. 3 incidents.</h2>
+      <p class="section-lead">The repository includes an outage simulator: three real problems at once, reported through 40 alerts with different numbers, request ids, IPs and pod names. Here's what Signalroom makes of it.</p>
+      <div class="stats" id="stats">
+        <div class="stat"><div class="stat-num" data-key="alerts_received">40</div><div class="stat-label">alerts received</div></div>
+        <div class="stat"><div class="stat-num" data-key="incidents">3</div><div class="stat-label">incidents to look at</div></div>
+        <div class="stat"><div class="stat-num accent" data-key="noise_reduction_percent" data-suffix="%">92.5%</div><div class="stat-label">less noise</div></div>
+      </div>
+      <p class="note" id="stats-note">From <code>scripts/simulate_outage.py</code>. Run it yourself in two minutes; the steps are in the README.</p>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <p class="eyebrow">How it works</p>
+      <h2>From webhook to incident</h2>
+      <p class="section-lead">Each step is small, tested, and documented with its trade-offs in the architecture notes.</p>
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">01 · Ingest</div>
+          <h3>One shape for every tool</h3>
+          <p>Monitoring tools send webhooks to <code>/v1/alerts/{source}</code>. Adapters turn Prometheus Alertmanager and generic JSON into a single internal format. Retried deliveries are stored once.</p>
+        </div>
+        <div class="step">
+          <div class="step-num">02 · Fingerprint</div>
+          <h3>Find the fault signature</h3>
+          <p>Numbers, UUIDs, IPs and ids are replaced with placeholders, then hashed. <code>pool exhausted (97/100)</code> and <code>(100/100)</code> get the same signature.</p>
+        </div>
+        <div class="step">
+          <div class="step-num">03 · Group</div>
+          <h3>One open incident per problem</h3>
+          <p>Matching alerts join the open incident, severity escalates, and a resolved alert closes it. A database constraint keeps two servers from opening duplicates.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="roadmap">
+    <div class="wrap">
+      <p class="eyebrow">Roadmap</p>
+      <h2>Next: AI that explains the incident</h2>
+      <p class="section-lead">Grouping is the foundation. The next phases add an LLM that summarizes each incident, suggests a likely cause and owner, and remembers how similar incidents were fixed.</p>
+      <div class="roadmap">
+        <div class="phase done">
+          <div class="phase-status">✓ shipped</div>
+          <h3>1 · Ingest &amp; group</h3>
+          <ul><li>Alertmanager + generic webhooks</li><li>Fault-signature grouping</li><li>Idempotent, race-safe</li><li>CI on SQLite &amp; Postgres</li></ul>
+        </div>
+        <div class="phase">
+          <div class="phase-status">→ in progress</div>
+          <h3>2 · AI summaries</h3>
+          <ul><li>Background job queue</li><li>Summary, likely cause, owner</li><li>Local or hosted models</li></ul>
+        </div>
+        <div class="phase">
+          <div class="phase-status">planned</div>
+          <h3>3 · Memory</h3>
+          <ul><li>Similar past incidents (embeddings)</li><li>Slack notifications</li><li>Sentry &amp; Grafana</li></ul>
+        </div>
+        <div class="phase">
+          <div class="phase-status">planned</div>
+          <h3>4 · Ship</h3>
+          <ul><li>Live demo</li><li>Dashboard</li><li>Evals for AI output</li><li>Postmortem drafts</li></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <p class="eyebrow">Built with</p>
+      <div class="tech">
+        <span>Python</span><span>FastAPI</span><span>SQLAlchemy 2</span><span>PostgreSQL</span><span>SQLite</span><span>pytest</span><span>GitHub Actions</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <footer>
+      <span>Signalroom · MIT licensed · built in public by <a href="https://github.com/sajalkaushik17">Sajal Kaushik</a></span>
+      <a href="https://github.com/sajalkaushik17/signalroom/blob/main/docs/ARCHITECTURE.md">Architecture notes →</a>
+    </footer>
+  </div>
+
+  <script>
+    // Set this to the live demo API once it is deployed (phase 4), e.g.
+    // "https://signalroom-demo.onrender.com". Leave empty to show simulator numbers.
+    const API_BASE = "";
+
+    // --- Hero animation: a noisy alert stream collapsing into 3 incidents ---
+    const problems = [
+      { id: "c1", sev: "high", make: () => `orders-api  Connection pool exhausted (${95 + rand(6)}/100)` },
+      { id: "c2", sev: "critical", make: () => `payments    Provider timeout after ${[5000, 10000, 30000][rand(3)]}ms req=${hex(8)}` },
+      { id: "c3", sev: "medium", make: () => `checkout    p99 latency is ${(1.2 + Math.random() * 2.8).toFixed(2)}s` },
+    ];
+    function rand(n) { return Math.floor(Math.random() * n); }
+    function hex(n) { return Array.from({ length: n }, () => "0123456789abcdef"[rand(16)]).join(""); }
+
+    const feed = document.getElementById("feed");
+    const counter = document.getElementById("alert-counter");
+    const counts = { c1: 0, c2: 0, c3: 0 };
+    let total = 0;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function tick() {
+      const p = problems[[0, 0, 0, 1, 1, 2][rand(6)]];
+      const line = document.createElement("div");
+      line.className = "feed-line";
+      const sev = document.createElement("span");
+      sev.className = "sev " + p.sev;
+      sev.textContent = p.sev;
+      line.append(sev, p.make());
+      feed.prepend(line);
+      while (feed.children.length > 10) feed.lastChild.remove();
+      counts[p.id] += 1;
+      total += 1;
+      document.getElementById(p.id).textContent = counts[p.id] + " alerts";
+      counter.textContent = total + " received";
+      if (total >= 40) {
+        total = 0;
+        for (const k in counts) counts[k] = 0;
+      }
+    }
+    if (reduceMotion) { for (let i = 0; i < 12; i++) tick(); } else { tick(); setInterval(tick, 650); }
+
+    // --- Live stats from the demo API, when one is configured ---
+    if (API_BASE) {
+      fetch(API_BASE + "/v1/stats")
+        .then((r) => (r.ok ? r.json() : Promise.reject()))
+        .then((stats) => {
+          if (!stats.alerts_received) return;
+          document.querySelectorAll("#stats [data-key]").forEach((el) => {
+            el.textContent = stats[el.dataset.key] + (el.dataset.suffix || "");
+          });
+          document.getElementById("stats-note").textContent = "Live from the demo instance.";
+        })
+        .catch(() => {});
+    }
+  </script>
+</body>
+</html>
